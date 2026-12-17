@@ -119,6 +119,40 @@ export function pushMessages(reminders, lastPush, now) {
 export const reminderSignature = (r) =>
   [r.title, r.date, r.time, r.repeat, r.repeat === 'days' ? r.days.join('') : ''].join('|');
 
+/* ---------- Kurzbefehl ---------- */
+
+const lineText = (s) => s.replace(/\s*[|\r\n]+\s*/g, ' ').trim();
+const lineTime = (stamp) => stamp.replace('T', ' ');
+const plusMinutes = (stamp, n) => {
+  const d = fromDay(stamp.slice(0, 10));
+  d.setHours(Number(stamp.slice(11, 13)), Number(stamp.slice(14, 16)) + n);
+  return toStamp(d);
+};
+
+/**
+ * Termine einer Erinnerung als Zeilen «Titel|Beginn|Ende» für den Kurzbefehl.
+ * Wiederholungen nur für `weeks` Wochen. Ist die Erinnerung unverändert schon übernommen,
+ * kommen nur Termine nach `calUntil` dazu, damit nichts doppelt im Kalender steht.
+ * `until` ist der letzte übernommene Termin.
+ */
+export function shortcutEntries(r, now, weeks = 8, max = 60) {
+  const same = r.exported === reminderSignature(r) && (r.calUntil || '') > now;
+  const limit = `${addDays(now.slice(0, 10), weeks * 7)}T23:59`;
+  const lines = [];
+  let last = same ? r.calUntil : '';
+  let at = nextOccurrence(r, same ? r.calUntil : now);
+  while (at && at <= limit && lines.length < max) {
+    lines.push(`${lineText(r.title)}|${lineTime(at)}|${lineTime(plusMinutes(at, 15))}`);
+    last = at;
+    at = nextOccurrence(r, at);
+  }
+  return { lines, until: last };
+}
+
+/** Link, der den Kurzbefehl `name` mit den Zeilen als Text startet. */
+export const shortcutUrl = (name, lines) =>
+  `shortcuts://run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${encodeURIComponent(lines.join('\n'))}`;
+
 /* ---------- Kalenderdatei (.ics) ---------- */
 
 const icsText = (s) =>
@@ -325,6 +359,7 @@ const CHECK = {
     return ok && {
       id: r.id, title: r.title, date: r.date, time: r.time, repeat: r.repeat, days,
       doneUntil: text(r.doneUntil), exported: text(r.exported),
+      ...(text(r.calUntil) && { calUntil: r.calUntil }),
     };
   },
   habits: (h) => {

@@ -161,11 +161,44 @@ async function deliver(name, type, content) {
   return true;
 }
 
+// Name des Kurzbefehls auf dem iPhone, der die Termine in den Kalender «Tagwerk» schreibt.
+const SHORTCUT = 'Tagwerk';
+const CAL_WEEKS = 8;
+
+/** 'on' übernommen, 'stale' veraltet, 'renew' läuft bald aus, '' noch nicht übernommen. */
+function calState(r) {
+  if (meta.push || !r.exported) return '';
+  if (r.exported !== L.reminderSignature(r)) return 'stale';
+  const soon = `${L.addDays(today(), 14)}T23:59`;
+  return r.repeat !== 'none' && r.calUntil && r.calUntil < soon ? 'renew' : 'on';
+}
+
 async function toCalendar(list) {
-  const name = list.length === 1 ? 'erinnerung.ics' : 'erinnerungen.ics';
-  if (!(await deliver(name, 'text/calendar', L.buildIcs(list)))) return;
-  for (const r of list) await save('reminders', { ...r, exported: L.reminderSignature(r) });
-  toast('Jetzt im Kalender «Tagwerk» hinzufügen.');
+  if (!isIOS) {
+    // Am Computer gibt es keine Kurzbefehle: Kalenderdatei herunterladen.
+    const name = list.length === 1 ? 'erinnerung.ics' : 'erinnerungen.ics';
+    if (!(await deliver(name, 'text/calendar', L.buildIcs(list)))) return;
+    for (const r of list) await save('reminders', { ...r, exported: L.reminderSignature(r), calUntil: '' });
+    toast('Kalenderdatei gesichert.');
+    return;
+  }
+  const t = now();
+  let lines = [];
+  const updates = [];
+  for (const r of list) {
+    let e = L.shortcutEntries(r, t, CAL_WEEKS);
+    // Nichts Neues: die Person will den Termin nochmals eintragen.
+    if (!e.lines.length && list.length === 1) e = L.shortcutEntries({ ...r, calUntil: '' }, t, CAL_WEEKS);
+    if (!e.lines.length) continue;
+    lines = lines.concat(e.lines);
+    updates.push({ ...r, exported: L.reminderSignature(r), calUntil: e.until });
+  }
+  if (!lines.length) {
+    toast('Keine kommenden Termine zum Übernehmen.');
+    return;
+  }
+  location.href = L.shortcutUrl(SHORTCUT, lines);
+  for (const r of updates) await save('reminders', r);
 }
 
 async function exportBackup() {
@@ -225,8 +258,10 @@ function viewReminders() {
   }
 
   const row = ({ r, at }, done = false) => {
-    const sync = meta.push ? '' : r.exported === L.reminderSignature(r) ? 'on' : r.exported ? 'stale' : '';
-    const sub = [whenLabel(at), repeatLabel(r), sync === 'stale' && 'Kalender veraltet'].filter(Boolean).join(' · ');
+    const state = calState(r);
+    const sync = state === 'renew' ? 'stale' : state;
+    const sub = [whenLabel(at), repeatLabel(r), state === 'stale' && 'Kalender veraltet',
+      state === 'renew' && 'Kalender verlängern'].filter(Boolean).join(' · ');
     const toggle = () => {
       const before = r.doneUntil;
       save('reminders', { ...r, doneUntil: done ? '' : at }).then((ok) => ok && !done
@@ -527,7 +562,7 @@ function formReminder(r) {
       const item = {
         id: r?.id ?? newId(), title: f.get('title').trim(), date: f.get('date'), time: f.get('time').slice(0, 5),
         repeat: f.get('repeat'), days: f.get('repeat') === 'days' ? f.getAll('days').map(Number) : [],
-        doneUntil: r?.doneUntil ?? '', exported: r?.exported ?? '',
+        doneUntil: r?.doneUntil ?? '', exported: r?.exported ?? '', calUntil: r?.calUntil ?? '',
       };
       if (!item.title) return 'Gib einen Titel ein.';
       if (!item.date || !item.time) return 'Wähle Datum und Uhrzeit.';
@@ -631,16 +666,15 @@ function formWorkout(w) {
 function calendarSection(open) {
   const step = (text) => h('li', {}, text);
   return h('section', { class: 'stack' }, h('h3', {}, 'Benachrichtigungen über den Kalender'),
-    h('p', { class: 'hint' }, 'Tippe bei einer Erinnerung auf das Kalendersymbol. Der iPhone-Kalender meldet sich dann zur gewählten Zeit, auch ohne Internet.'),
-    h('details', {}, h('summary', {}, 'Einträge im Kalender ausblenden'),
+    h('p', { class: 'hint' }, `Tippe bei einer Erinnerung auf das Kalendersymbol. Tagwerk startet dann den Kurzbefehl «${SHORTCUT}», und der iPhone-Kalender meldet sich zur gewählten Zeit, auch ohne Internet. Wiederholungen werden für ${CAL_WEEKS} Wochen eingetragen. Steht «Kalender verlängern», tippe nochmals.`),
+    h('details', {}, h('summary', {}, 'Einmal einrichten'),
       h('ol', { class: 'steps' },
-        step('Öffne die App «Kalender» und tippe unten auf «Kalender».'),
-        step('Füge einen Kalender mit dem Namen «Tagwerk» hinzu. Lass seine Hinweise eingeschaltet.'),
-        step('Wähle beim Übernehmen immer diesen Kalender.'),
-        step('Entferne in der Liste das Häkchen bei «Tagwerk». Die Einträge verschwinden, die Mitteilungen bleiben.'))),
+        step('Öffne die App «Kalender», tippe unten auf «Kalender» und füge einen Kalender mit dem Namen «Tagwerk» hinzu.'),
+        step(`Erstelle in der App «Kurzbefehle» den Kurzbefehl «${SHORTCUT}». Die Schritte stehen in der Anleitung.`),
+        step('Entferne in der App «Kalender» das Häkchen bei «Tagwerk». Die Einträge verschwinden, die Mitteilungen bleiben.'))),
     open.length ? [
       h('button', { type: 'button', class: 'btn', onclick: () => { $('sheet').close(); toCalendar(open); } }, 'Alle in den Kalender übernehmen'),
-      h('p', { class: 'hint' }, 'Bereits übernommene Erinnerungen können danach doppelt im Kalender stehen.'),
+      h('p', { class: 'hint' }, 'Unveränderte Erinnerungen werden nur verlängert. Geänderte stehen danach doppelt im Kalender: Lösche dort den alten Termin.'),
     ] : null);
 }
 

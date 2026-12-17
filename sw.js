@@ -2,7 +2,7 @@ import * as db from './db.js';
 import { pushMessages, toStamp } from './logic.js';
 
 // Bei jeder Änderung an einer App-Datei die Version erhöhen, sonst bleibt das iPhone auf dem alten Stand.
-const VERSION = 'tagwerk-v4';
+const VERSION = 'tagwerk-v5';
 const FILES = [
   './', 'index.html', 'styles.css', 'theme.js', 'app.js', 'ui.js', 'logic.js', 'db.js', 'push.js',
   'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png',
